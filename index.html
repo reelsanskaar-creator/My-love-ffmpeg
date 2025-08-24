@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="gu">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <!-- આ મેટા ટેગ સુરક્ષા અને FFmpeg માટે અત્યંત જરૂરી છે -->
+    <meta http-equiv="Cross-Origin-Opener-Policy" content="same-origin">
+    <meta http-equiv="Cross-Origin-Embedder-Policy" content="require-corp">
+    <title>AI વિડીયો જનરેટર (અંતિમ સંસ્કરણ)</title>
+    <style>
+        :root {
+            --primary-color: #007bff; --secondary-color: #6c757d; --background-color: #f4f7f9;
+            --surface-color: #ffffff; --text-color: #333; --border-color: #dee2e6;
+            --danger-color: #dc3545; --success-color: #28a745;
+        }
+        body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background-color: var(--background-color); color: var(--text-color); margin: 0; padding: 20px; display: flex; justify-content: center; }
+        .container { max-width: 800px; width: 100%; background: var(--surface-color); padding: 30px; border-radius: 12px; box-shadow: 0 8px 25px rgba(0, 0, 0, 0.1); }
+        h1 { text-align: center; color: var(--primary-color); margin-bottom: 25px; }
+        .form-group { margin-bottom: 20px; }
+        label { display: block; margin-bottom: 8px; font-weight: 600; }
+        textarea { width: 100%; padding: 12px; border: 1px solid var(--border-color); border-radius: 8px; font-size: 1em; box-sizing: border-box; resize: vertical; min-height: 100px; }
+        #generateBtn {
+            width: 100%; padding: 15px; font-size: 1.2em; font-weight: bold; color: #fff;
+            background-color: var(--primary-color); border: none; border-radius: 8px; cursor: pointer;
+            transition: background-color 0.3s; display: flex; align-items: center; justify-content: center; gap: 10px;
+        }
+        #generateBtn:disabled { background-color: var(--secondary-color); cursor: not-allowed; }
+        #generateBtn .spinner { width: 20px; height: 20px; border: 3px solid rgba(255,255,255,0.3); border-top-color: #fff; border-radius: 50%; animation: spin 1s linear infinite; display: none; }
+        @keyframes spin { to { transform: rotate(360deg); } }
+        .log-container { margin-top: 25px; padding: 15px; background: #e9ecef; border-radius: 8px; min-height: 60px; max-height: 180px; overflow-y: auto; font-size: 0.9em; }
+        .log-message { padding: 8px 5px; border-bottom: 1px solid #ddd; }
+        .log-message:last-child { border-bottom: none; }
+        .log-message .icon { margin-right: 8px; font-weight: bold; }
+        .output-container { margin-top: 25px; display: none; }
+        video { width: 100%; border-radius: 8px; background: #000; }
+        a.download-link { display: inline-block; margin-top: 15px; padding: 10px 20px; background: var(--success-color); color: #fff; text-decoration: none; border-radius: 8px; font-weight: bold; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>AI વિડીયો જનરેટર (ઓલ-ઇન-વન)</h1>
+        
+        <div id="loader-status" class="log-message" style="background-color: #e2f3ff; padding: 15px; border-radius: 8px; text-align: center;"></div>
+        
+        <div class="form-group">
+            <label for="prompt">વિડીયોનો વિષય દાખલ કરો:</label>
+            <textarea id="prompt" placeholder="દા.ત. Mahadev, Love, Nature, Ocean..."></textarea>
+        </div>
+        
+        <button id="generateBtn" disabled>
+            <div class="spinner"></div>
+            <span id="btn-text">સાધનો લોડ થઈ રહ્યા છે...</span>
+        </button>
+
+        <div class="log-container" id="logContainer" style="display: none;"></div>
+        <div class="output-container" id="outputContainer">
+            <h2>તમારો વિડીયો તૈયાર છે!</h2>
+            <video id="outputVideo" controls></video><br>
+            <a id="downloadLink" class="download-link" download="ai_generated_video.mp4">વિડીયો ડાઉનલોડ કરો</a>
+        </div>
+    </div>
+
+    <script src="https://cdn.jsdelivr.net/npm/@ffmpeg/ffmpeg@0.12.10/dist/umd/ffmpeg.min.js"></script>
+    <script>
+        const API_CONFIG = {
+            gemini: { apiKey: 'AIzaSyBR6aF6_BTxc_ffSzMiBnZubNZ2tENl7f8' },
+            voicerss: { apiKey: '3ab6d364c87b4516971f69cfbaadf5af' },
+            pexels: { apiKey: 'XIItD5NrdVTyUBdudtrinX596MWW0TPAKLLTRSpmAVztBom31iyHz64h' }
+        };
+
+        const generateBtn = document.getElementById('generateBtn');
+        const btnText = document.getElementById('btn-text');
+        const promptInput = document.getElementById('prompt');
+        const logContainer = document.getElementById('logContainer');
+        const outputContainer = document.getElementById('outputContainer');
+        const outputVideo = document.getElementById('outputVideo');
+        const downloadLink = document.getElementById('downloadLink');
+        const loaderStatus = document.getElementById('loader-status');
+        
+        let ffmpeg = null;
+
+        window.addEventListener('load', async () => {
+            try {
+                loaderStatus.innerHTML = `<span class="icon">⏳</span> જરૂરી એન્જિન (FFmpeg) લોડ થઈ રહ્યું છે...`;
+                if (typeof FFmpeg === 'undefined') throw new Error('FFmpeg script failed to load.');
+                ffmpeg = new FFmpeg.FFmpeg();
+                await ffmpeg.load({ coreURL: 'https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.6/dist/umd/ffmpeg-core.min.js' });
+                loaderStatus.style.display = 'none';
+                btnText.textContent = 'AI વિડીયો બનાવો';
+                generateBtn.disabled = false;
+            } catch (error) {
+                loaderStatus.innerHTML = `<span class="icon">❌</span> <b>ભૂલ: FFmpeg લોડ થઈ શક્યું નથી.</b><br>આ ભૂલનું કારણ પ્લેટફોર્મની સુરક્ષા નીતિઓ હોઈ શકે છે. કૃપા કરીને આ કોડને <b>Glitch.com</b> જેવા પ્લેટફોર્મ પર ચલાવવાનો પ્રયાસ કરો.`;
+                loaderStatus.style.backgroundColor = '#f8d7da';
+            }
+        });
+
+        generateBtn.addEventListener('click', async () => {
+            const prompt = promptInput.value.trim();
+            if (!prompt) { alert('કૃપા કરીને વિષય દાખલ કરો.'); return; }
+            
+            generateBtn.disabled = true;
+            btnText.textContent = 'પ્રક્રિયા ચાલુ છે...';
+            generateBtn.querySelector('.spinner').style.display = 'inline-block';
+            logContainer.style.display = 'block';
+            logContainer.innerHTML = "";
+            outputContainer.style.display = 'none';
+
+            try {
+                logMessage('1/4: સ્ક્રિપ્ટ બનાવી રહ્યું છે...', 'info');
+                const script = await generateScript(prompt);
+                
+                logMessage('2/4: ઓડિયો બનાવી રહ્યું છે...', 'info');
+                const audioBlob = await generateAudio(script);
+
+                logMessage('3/4: વિડીયો શોધી રહ્યું છે...', 'info');
+                const videoBlob = await getBaseVideoFromPexels(prompt);
+
+                logMessage('4/4: વિડીયો અને ઓડિયોને જોડી રહ્યું છે... (આમાં થોડો સમય લાગી શકે છે)', 'info');
+                const finalVideoData = await combineVideoAndAudio(videoBlob, audioBlob);
+
+                logMessage('વિડીયો સફળતાપૂર્વક બની ગયો છે!', 'success');
+                
+                const videoUrl = URL.createObjectURL(new Blob([finalVideoData.buffer], { type: 'video/mp4' }));
+                outputVideo.src = videoUrl;
+                downloadLink.href = videoUrl;
+                outputContainer.style.display = 'block';
+
+            } catch (error) {
+                logMessage(`ભૂલ: ${error.message}`, 'error');
+            } finally {
+                generateBtn.disabled = false;
+                btnText.textContent = 'ફરીથી વિડીયો બનાવો';
+                generateBtn.querySelector('.spinner').style.display = 'none';
+            }
+        });
+
+        function logMessage(message, type = 'info') {
+            const iconMap = { info: '⏳', success: '✅', error: '❌' };
+            const logEntry = document.createElement('div');
+            logEntry.className = 'log-message';
+            logEntry.innerHTML = `<span class="icon">${iconMap[type]}</span> ${message}`;
+            logContainer.appendChild(logEntry);
+            logContainer.scrollTop = logContainer.scrollHeight;
+        }
+
+        async function generateScript(prompt) { /* ... Same as before ... */
+            const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=${API_CONFIG.gemini.apiKey}`;
+            const fullPrompt = `Based on this idea, write a short, single, descriptive paragraph in English (about 30-50 words) for a video voiceover. Idea: "${prompt}"`;
+            const response = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ contents: [{ parts: [{ text: fullPrompt }] }] }) });
+            if (!response.ok) throw new Error(`Gemini API Error: ${(await response.json()).error.message}`);
+            const data = await response.json(); return data.candidates[0].content.parts[0].text.trim();
+        }
+        async function generateAudio(text) { /* ... Same as before ... */
+            const url = `https://api.voicerss.org/?key=${API_CONFIG.voicerss.apiKey}&hl=en-us&src=${encodeURIComponent(text)}&c=MP3&f=44khz_16bit_stereo`;
+            const response = await fetch(url);
+            if (!response.ok) throw new Error(`VoiceRSS Error: ${await response.text()}`);
+            return response.blob();
+        }
+        async function getBaseVideoFromPexels(prompt) { /* ... Same as before ... */
+            const url = `https://api.pexels.com/videos/search?query=${encodeURIComponent(prompt)}&per_page=1&orientation=landscape`;
+            const response = await fetch(url, { headers: { 'Authorization': API_CONFIG.pexels.apiKey } });
+            if (!response.ok) throw new Error('Pexels API Error');
+            const data = await response.json();
+            if (!data.videos || data.videos.length === 0) throw new Error(`'${prompt}' માટે કોઈ વિડીયો મળ્યો નથી.`);
+            const videoFile = data.videos[0].video_files.find(file => file.quality === 'hd') || data.videos[0].video_files[0];
+            const videoResponse = await fetch(videoFile.link);
+            if (!videoResponse.ok) throw new Error('Pexels માંથી વિડીયો ડાઉનલોડ કરવામાં નિષ્ફળ.');
+            return videoResponse.blob();
+        }
+        async function combineVideoAndAudio(videoBlob, audioBlob) { /* ... Same as before ... */
+            if (!ffmpeg || !ffmpeg.loaded) throw new Error('FFmpeg is not ready.');
+            await ffmpeg.writeFile('input.mp4', new Uint8Array(await videoBlob.arrayBuffer()));
+            await ffmpeg.writeFile('audio.mp3', new Uint8Array(await audioBlob.arrayBuffer()));
+            await ffmpeg.exec(['-i', 'input.mp4', '-i', 'audio.mp3', '-c:v', 'copy', '-c:a', 'aac', '-shortest', 'output.mp4']);
+            return await ffmpeg.readFile('output.mp4');
+        }
+    </script>
+</body>
+</html>
